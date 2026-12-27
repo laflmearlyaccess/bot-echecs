@@ -42,8 +42,6 @@ def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None, evaluati
             p["meilleur_uci"] = meilleurs[index]
         if moments and index < len(moments) and moments[index]:
             p["moment"] = moments[index]
-        if evaluations and index < len(evaluations):
-            p["evaluation"] = evaluations[index]
         positions.append(p)
 
     cle = secrets.token_urlsafe(9)

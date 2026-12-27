@@ -169,6 +169,8 @@ async def analyser(jeu):
             commentaire = None
             if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
                 commentaire = plan_coup_stockfish(position_avant, coup)
+                if categorie == "Brillants":
+                    commentaire = f"Superbe sacrifice. L'idée : {commentaire}."
             elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
                 commentaire = "Le coup joué n'était pas la meilleure continuité. "
                 if pv:
@@ -287,19 +289,24 @@ def nom_piece(type_piece):
             chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}[type_piece]
 
 
+def avec_article(type_piece):
+    article = "la " if type_piece in (chess.ROOK, chess.QUEEN) else "le "
+    return article + nom_piece(type_piece)
+
+
 def plan_du_coup(board, coup):
     """Explique uniquement une idée vérifiable sur la position avant le coup."""
     if board.is_castling(coup):
         return "effectuer le roque et déplacer le roi avec la tour"
 
     if board.is_en_passant(coup):
-        return "appliquer la règle de prise en passant et éviter qu'un pion adverse passe"
+        return "prendre le pion adverse en passant"
 
     if board.is_capture(coup):
         case = board.ep_square if board.is_en_passant(coup) else coup.to_square
         piece = board.piece_at(case)
         if piece:
-            return f"prendre le {nom_piece(piece.piece_type)} adverse"
+            return f"prendre {avec_article(piece.piece_type)} adverse"
         return "prendre une pièce adverse"
 
     if board.gives_check(coup):
@@ -323,15 +330,15 @@ def plan_du_coup(board, coup):
         rang_initial = 0 if board.turn == chess.WHITE else 7
         sur_case_centrale = (chess.square_file(coup.to_square) in (3, 4)
                              and chess.square_rank(coup.to_square) in (3, 4))
-        if rang_source == rang_initial:
-            return f"développer le {nom_piece(piece.piece_type)} et améliorer sa participation au jeu"
+        if rang_source == rang_initial and chess.square_rank(coup.to_square) != rang_initial:
+            return f"développer {avec_article(piece.piece_type)} et améliorer sa participation au jeu"
         if sur_case_centrale:
-            return f"placer le {nom_piece(piece.piece_type)} sur une case centrale où il pourra agir davantage"
+            return f"placer {avec_article(piece.piece_type)} sur une case centrale pour gagner en activité"
 
     if piece.piece_type == chess.KING:
         return "déplacer le roi vers une autre case"
 
-    return f"améliorer la position du {nom_piece(piece.piece_type)} sans engager une tactique non vérifiée"
+    return f"trouver une meilleure case pour {avec_article(piece.piece_type)}"
 
 
 def plan_coup_stockfish(board, coup):
