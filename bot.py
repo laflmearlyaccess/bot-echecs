@@ -164,18 +164,16 @@ async def analyser(jeu):
             nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
             if nag:
                 noeud.nags.add(nag)
-                if mieux:
-                    noeud.comments.append(f"Le plan proposé était {plan_coup_stockfish(position_avant, pv[0])}")
-            commentaire = None
-            if categorie == "Brillants":
-                commentaire = f"Idée du coup : {plan_coup_stockfish(position_avant, coup)}"
-            elif categorie in ("Meilleurs", "Excellents", "Bons"):
-                commentaire = f"Plan vérifié : {plan_coup_stockfish(position_avant, coup)}"
-            elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
-                commentaire = f"{categorie} : le coup joué {joue} n'est pas la meilleure continuité. "
                 if pv:
-                    commentaire += f"Le plan alternatif était {plan_coup_stockfish(position_avant, pv[0])}"
-            moments.append(commentaire)
+                    noeud.comments.append(f"Alternative : {plan_coup_stockfish(position_avant, pv[0])}")
+            commentaire = None
+            if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
+                commentaire = plan_coup_stockfish(position_avant, coup)
+            elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
+                commentaire = "Le coup joué n'était pas la meilleure continuité. "
+                if pv:
+                    commentaire += f"Alternative : {plan_coup_stockfish(position_avant, pv[0])}"
+            moments.append(commentaire if categorie in ("Brillants", "Imprécisions", "Erreurs", "Gaffes") else None)
             score, pv = apres, pv_apres
             evaluations.append(score)
             meilleurs.append(pv[0].uci() if pv else None)
@@ -212,9 +210,9 @@ async def traiter(interaction, texte):
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
             joueur = nom_blancs if couleur else nom_noirs
-            categories = [type_coup for type_coup in TYPES_COUPS if s[type_coup] > 0]
-            valeur = ", ".join(categories).lower() if categories else "aucune catégorie à reprendre"
-            embed.add_field(name=f"{nom} — {joueur}"[:256], value=valeur, inline=True)
+            embed.add_field(name=f"{nom} — {joueur}"[:256],
+                            value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
+                            inline=True)
         embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
         view = discord.ui.View()
@@ -337,8 +335,8 @@ def plan_du_coup(board, coup):
 
 
 def plan_coup_stockfish(board, coup):
-    san = board.san(coup)
-    return f"{san} — plan : {plan_du_coup(board, coup)}."
+    """Renvoie uniquement l’idée vérifiable derrière le coup."""
+    return plan_du_coup(board, coup)
 
 
 if __name__ == "__main__":

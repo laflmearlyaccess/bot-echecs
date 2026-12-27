@@ -125,8 +125,6 @@ function afficher(){
   const p=P[i];
   const note=$("note");note.replaceChildren();
   if(p.sym)el(note,"span",{class:NOMS[p.sym][0]},NOMS[p.sym][1]+". ");
-  if(p.moment)el(note,"div",{class:"moment"},p.moment);
-  else if(p.mieux)el(note,"div",{class:"moment"},"Stockfish recommandait "+p.mieux+".");
   const boutonRecommander=$("recommander");
   boutonRecommander.setAttribute("aria-pressed",String(recommander));
   boutonRecommander.textContent="Recommander les meilleurs coups : "+(recommander?"activé":"désactivé");
