@@ -26,7 +26,8 @@ svg{display:block;width:100%}
 button{font:inherit;color:inherit;background:none;border:0;border-radius:3px;padding:6px 8px;text-align:left;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
 button.actif{background:var(--trait)}
-.g{color:#d33}.e{color:#e67300}.i{color:#b59000}
+.brillant{color:#0fa3a3}.meilleur{color:#3f9b2f}.excellent{color:#2f7fd0}.bon{color:#8a6fc0}
+.imprecision{color:#b59000}.erreur{color:#e67300}.gaffe{color:#d33}
 .moment{margin-top:4px;font-size:.92em}
 #bilan{min-height:104px;max-height:132px;overflow:auto}
 nav{display:flex;gap:4px}
@@ -54,11 +55,11 @@ nav button{flex:1;text-align:center;background:var(--carte);border:1px solid var
 <script>
 const $=id=>document.getElementById(id);
 const PIECES={p:"♟",n:"♞",b:"♝",r:"♜",q:"♛",k:"♚"};
-const NOMS={"??":["g","Gaffe"],"?":["e","Erreur"],"?!":["i","Imprécision"]};
+const CAT={Brillants:["brillant","Brillant"],Meilleurs:["meilleur","Meilleur"],Excellents:["excellent","Excellent"],Bons:["bon","Bon"],"Imprécisions":["imprecision","Imprécision"],Erreurs:["erreur","Erreur"],Gaffes:["gaffe","Gaffe"]};
 let P,i=0,inv=false,recommander=true,positionDessinee=-1,lecture=0;
 
 function el(parent,nom,attrs={},texte){
-  const e=nom==="button"||nom==="span"||nom==="div"?document.createElement(nom):document.createElementNS("http://www.w3.org/2000/svg",nom);
+  const e=["button","span","div","strong"].includes(nom)?document.createElement(nom):document.createElementNS("http://www.w3.org/2000/svg",nom);
   for(const k in attrs)e.setAttribute(k,attrs[k]);
   if(texte!==undefined)e.textContent=texte;
   parent.append(e);return e;
@@ -123,13 +124,14 @@ function dessiner(){
 }
 function afficher(){
   dessiner();
-  $("blanc").style.height=chances(i)+"%";
+  const vu=i===P.length-1?i:Math.max(0,i-1);
+  $("blanc").style.height=chances(vu)+"%";
   $("barre").className=inv?"inv":"";
   const p=P[i];
   const avant=i?P[i-1].fen.split(" "):null;
   $("eval").textContent=avant?avant[5]+(avant[1]==="w"?". ":"... ")+p.san:"Position de départ";
   const note=$("note");note.replaceChildren();
-  if(p.categorie)el(note,"span",{},p.categorie+". ");
+  if(p.categorie)el(note,"strong",{class:CAT[p.categorie][0]},CAT[p.categorie][1]);
   if(p.moment)el(note,"div",{class:"moment"},p.moment);
   const boutonRecommander=$("recommander");
   boutonRecommander.setAttribute("aria-pressed",String(recommander));
@@ -170,12 +172,16 @@ fetch("/api/"+location.pathname.split("/").pop()).then(r=>{if(!r.ok)throw 0;retu
   P.slice(1).forEach((p,k)=>{
     const [,trait,,,,num]=P[k].fen.split(" ");
     if(trait==="w"||k===0){el($("coups"),"span",{},num+".");if(trait==="b")el($("coups"),"span",{},"…")}
-    el($("coups"),"button",{},p.san+(p.categorie?" — "+p.categorie:"")).onclick=()=>aller(k+1);
+    const c=CAT[p.categorie];
+    el($("coups"),"button",{class:c?c[0]:""},p.san+(c?" · "+c[1]:"")).onclick=()=>aller(k+1);
   });
   if(d.synthese)el($("bilan"),"div",{},d.synthese);
   if(d.bilan){
-    for(const [camp,types] of Object.entries(d.bilan))
-      el($("bilan"),"div",{},camp+" : "+(Object.entries(types).filter(([,v])=>v>0).map(([k])=>k.toLowerCase()).join(", ")||"aucune catégorie à reprendre"));
+    for(const [camp,types] of Object.entries(d.bilan)){
+      const ligne=el($("bilan"),"div",{},camp+" : ");
+      for(const [k,v] of Object.entries(types))
+        if(v>0)el(ligne,"span",{class:CAT[k][0]},v+" "+CAT[k][1].toLowerCase()+"  ");
+    }
   }else for(const [camp,t] of [["Blancs","w"],["Noirs","b"]]){
     const s=P.filter((p,n)=>n&&P[n-1].fen.split(" ")[1]===t).map(p=>p.sym);
     const nb=x=>s.filter(y=>y===x).length;

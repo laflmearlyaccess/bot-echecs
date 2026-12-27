@@ -46,6 +46,7 @@ def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None, evaluati
             p["meilleur_uci"] = meilleurs[index]
         if moments and index < len(moments) and moments[index]:
             p["moment"] = moments[index]
+        p["categorie"] = getattr(noeud, "categorie", None)
         positions.append(p)
 
     cle = secrets.token_urlsafe(9)

@@ -168,19 +168,12 @@ async def analyser(jeu):
                 categorie = "Gaffes"
             bilan[blanc][categorie] += 1
             pertes[blanc].append(perte)
-            nag = {
-                "Brillants": 3,
-                "Meilleurs": 18,
-                "Excellents": 22,
-                "Bons": 1,
-                "Imprécisions": 6,
-                "Erreurs": 2,
-                "Gaffes": 4,
-            }.get(categorie)
+            noeud.categorie = categorie
+            nag = {"Brillants": 3, "Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
             if nag:
                 noeud.nags.add(nag)
-                if categorie in ("Imprécisions", "Erreurs", "Gaffes") and pv:
-                    noeud.comments.append(f"Il fallait jouer {mieux}.")
+            if categorie in ("Imprécisions", "Erreurs", "Gaffes") and pv:
+                noeud.comments.append(f"Il fallait jouer {mieux}.")
             commentaire = None
             if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
                 commentaire = plan_coup_stockfish(position_avant, coup)
