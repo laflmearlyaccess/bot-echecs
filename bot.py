@@ -139,7 +139,7 @@ async def analyser(jeu):
             apres, pv_apres = await evaluer(b)
             perte = chances(score) - chances(apres)
             perte = 0 if meilleur else max(0, perte if blanc else -perte)
-            noeud.comments = ["Position après le coup analysée."]
+            noeud.comments = [texte_eval(apres)]
             # sacrifice : matériel après la réponse adverse et la reprise
             suite = b.copy(stack=False)
             for reponse in pv_apres[:2]:
