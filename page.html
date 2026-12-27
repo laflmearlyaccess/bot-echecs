@@ -123,7 +123,6 @@ function afficher(){
   $("blanc").style.height=chances(i)+"%";
   $("barre").className=inv?"inv":"";
   const p=P[i];
-  $("eval").textContent=p.eval||"Position de départ";
   const note=$("note");note.replaceChildren();
   if(p.sym)el(note,"span",{class:NOMS[p.sym][0]},NOMS[p.sym][1]+". ");
   if(p.moment)el(note,"div",{class:"moment"},p.moment);
@@ -171,7 +170,7 @@ fetch("/api/"+location.pathname.split("/").pop()).then(r=>{if(!r.ok)throw 0;retu
   if(d.synthese)el($("bilan"),"div",{},d.synthese);
   if(d.bilan){
     for(const [camp,types] of Object.entries(d.bilan))
-      el($("bilan"),"div",{},camp+" : "+Object.entries(types).map(([k,v])=>`${k.toLowerCase()} ${v}`).join(", "));
+      el($("bilan"),"div",{},camp+" : "+(Object.entries(types).filter(([,v])=>v>0).map(([k])=>k.toLowerCase()).join(", ")||"aucune catégorie à reprendre"));
   }else for(const [camp,t] of [["Blancs","w"],["Noirs","b"]]){
     const s=P.filter((p,n)=>n&&P[n-1].fen.split(" ")[1]===t).map(p=>p.sym);
     const nb=x=>s.filter(y=>y===x).length;

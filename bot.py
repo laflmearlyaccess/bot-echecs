@@ -46,7 +46,7 @@ def bilan_materiel(board):
                for piece in board.piece_map().values())
 
 
-def ligne_san(board, pv, limite=5):
+def ligne_san(board, pv, limite=1):
     suite = board.copy(stack=False)
     san = []
     for coup in pv[:limite]:
@@ -73,47 +73,26 @@ def detail_tactique(board, coup):
 
 
 def commentaire_stockfish(evaluations, bilan, blancs, noirs, resultat):
-    chances_blanches = [chances(score) for score in evaluations]
-    ecarts = [chance - 50 for chance in chances_blanches]
-    avantage_moyen = sum(ecarts) / len(ecarts)
-    marge_moyenne = sum(abs(ecart) for ecart in ecarts) / len(ecarts)
-
-    if marge_moyenne < 6:
-        bilan_partie = "La partie est restée très serrée, les évaluations étant proches de l'équilibre."
-    elif abs(avantage_moyen) < 4:
-        bilan_partie = "La partie a été disputée, avec des occasions des deux côtés et sans domination durable."
-    else:
-        camp = "Blancs" if avantage_moyen > 0 else "Noirs"
-        joueur = blancs if avantage_moyen > 0 else noirs
-        intensite = "légèrement" if abs(avantage_moyen) < 9 else "globalement" if abs(avantage_moyen) < 20 else "largement"
-        bilan_partie = f"Les {camp} ({joueur}) ont {intensite} dominé la partie."
-
     vainqueur = {"1-0": blancs, "0-1": noirs}.get(resultat)
     if vainqueur:
-        camp_gagnant = "Blancs" if resultat == "1-0" else "Noirs"
-        camp_dominant = "Blancs" if avantage_moyen > 4 else "Noirs" if avantage_moyen < -4 else None
-        if camp_dominant and camp_dominant != camp_gagnant:
-            bilan_partie += f" Malgré l'ascendant moyen des {camp_dominant.lower()}, {vainqueur} a fini par gagner."
-        else:
-            bilan_partie += f" {vainqueur} remporte la partie."
+        bilan_partie = f"La partie a été remportée par {vainqueur}."
     elif resultat == "1/2-1/2":
-        bilan_partie += " La partie s'est terminée par la nulle."
+        bilan_partie = "La partie s'est terminée par la nulle."
+    elif resultat == "*":
+        bilan_partie = "Le résultat de la partie n'est pas enregistré."
     else:
-        evaluation_finale = chances_blanches[-1]
-        if evaluation_finale >= 85:
-            bilan_partie += f" La position finale favorise nettement les Blancs ({blancs})."
-        elif evaluation_finale <= 15:
-            bilan_partie += f" La position finale favorise nettement les Noirs ({noirs})."
-        else:
-            bilan_partie += " La position finale reste équilibrée."
+        bilan_partie = "Le résultat de la partie est indiqué sans vainqueur identifiable."
 
-    erreurs_blancs = bilan[chess.WHITE]["Erreurs"] + bilan[chess.WHITE]["Gaffes"]
-    erreurs_noirs = bilan[chess.BLACK]["Erreurs"] + bilan[chess.BLACK]["Gaffes"]
-    if erreurs_blancs or erreurs_noirs:
-        bilan_partie += (f" Erreurs et gaffes : {blancs}, {erreurs_blancs} ; "
-                         f"{noirs}, {erreurs_noirs}.")
+    erreurs_blancs = bilan[chess.WHITE]["Imprécisions"] + bilan[chess.WHITE]["Erreurs"] + bilan[chess.WHITE]["Gaffes"]
+    erreurs_noires = bilan[chess.BLACK]["Imprécisions"] + bilan[chess.BLACK]["Erreurs"] + bilan[chess.BLACK]["Gaffes"]
+    if erreurs_blancs and erreurs_noires:
+        bilan_partie += " Les deux camps ont des moments à revoir, avec des alternatives Stockfish à comparer coup par coup."
+    elif erreurs_blancs:
+        bilan_partie += f" Pour {blancs}, certains moments demandent une autre orientation stratégique."
+    elif erreurs_noires:
+        bilan_partie += f" Pour {noirs}, certains moments demandent une autre orientation stratégique."
     else:
-        bilan_partie += " Aucune erreur majeure n'a été détectée selon les seuils retenus."
+        bilan_partie += " Aucun coup testé n'a été classé comme une imprécision ou une erreur majeure."
     return bilan_partie
 
 
@@ -155,11 +134,12 @@ async def analyser(jeu):
             ligne_meilleure = ligne_san(b, pv)
             joue = b.san(coup)
             materiel_avant = bilan_materiel(b)
+            position_avant = b.copy(stack=False)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
             perte = chances(score) - chances(apres)
             perte = 0 if meilleur else max(0, perte if blanc else -perte)
-            noeud.comments = [texte_eval(apres)]
+            noeud.comments = ["Position après le coup analysée."]
             # sacrifice : matériel après la réponse adverse et la reprise
             suite = b.copy(stack=False)
             for reponse in pv_apres[:2]:
@@ -185,22 +165,16 @@ async def analyser(jeu):
             if nag:
                 noeud.nags.add(nag)
                 if mieux:
-                    noeud.comments.append(f"Il fallait jouer {mieux}.")
+                    noeud.comments.append(f"Le plan proposé était {plan_coup_stockfish(position_avant, pv[0])}")
             commentaire = None
             if categorie == "Brillants":
-                commentaire = (f"Sacrifice brillant : {joue} est le meilleur coup de Stockfish. "
-                               f"La suite principale est {ligne_meilleure}.")
+                commentaire = f"Idée du coup : {plan_coup_stockfish(position_avant, coup)}"
+            elif categorie in ("Meilleurs", "Excellents", "Bons"):
+                commentaire = f"Plan vérifié : {plan_coup_stockfish(position_avant, coup)}"
             elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
-                commentaire = (f"{categorie} : après {joue}, l'évaluation passe de "
-                               f"{texte_eval(score)} à {texte_eval(apres)}.")
-                if ligne_meilleure:
-                    commentaire += f" La meilleure option était {ligne_meilleure}."
-                ligne_refutation = ligne_san(b, pv_apres)
-                if ligne_refutation:
-                    commentaire += f" Après {joue}, Stockfish trouve {ligne_refutation}."
-                    tactique = detail_tactique(b, pv_apres[0]) if pv_apres else ""
-                    if tactique:
-                        commentaire += f" Sa première réponse {tactique}."
+                commentaire = f"{categorie} : le coup joué {joue} n'est pas la meilleure continuité. "
+                if pv:
+                    commentaire += f"Le plan alternatif était {plan_coup_stockfish(position_avant, pv[0])}"
             moments.append(commentaire)
             score, pv = apres, pv_apres
             evaluations.append(score)
@@ -238,9 +212,9 @@ async def traiter(interaction, texte):
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
             joueur = nom_blancs if couleur else nom_noirs
-            embed.add_field(name=f"{nom} — {joueur}"[:256],
-                            value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
-                            inline=True)
+            categories = [type_coup for type_coup in TYPES_COUPS if s[type_coup] > 0]
+            valeur = ", ".join(categories).lower() if categories else "aucune catégorie à reprendre"
+            embed.add_field(name=f"{nom} — {joueur}"[:256], value=valeur, inline=True)
         embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
         view = discord.ui.View()
@@ -308,6 +282,63 @@ async def panneau(interaction: discord.Interaction):
         return await interaction.response.send_message(
             "Il me manque le droit de voir ce salon, d'y écrire ou d'y intégrer des liens.", ephemeral=True)
     await interaction.response.send_message("Panneau publié.", ephemeral=True)
+
+
+def nom_piece(type_piece):
+    return {chess.PAWN: "pion", chess.KNIGHT: "cavalier", chess.BISHOP: "fou",
+            chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}[type_piece]
+
+
+def plan_du_coup(board, coup):
+    """Explique uniquement une idée vérifiable sur la position avant le coup."""
+    if board.is_castling(coup):
+        return "effectuer le roque et déplacer le roi avec la tour"
+
+    if board.is_en_passant(coup):
+        return "appliquer la règle de prise en passant et éviter qu'un pion adverse passe"
+
+    if board.is_capture(coup):
+        case = board.ep_square if board.is_en_passant(coup) else coup.to_square
+        piece = board.piece_at(case)
+        if piece:
+            return f"prendre le {nom_piece(piece.piece_type)} adverse"
+        return "prendre une pièce adverse"
+
+    if board.gives_check(coup):
+        return "forcer une réponse immédiate à l'échec et limiter les choix adverses"
+
+    piece = board.piece_at(coup.from_square)
+    if piece is None:
+        return "jouer un coup vérifié comme meilleur sans lui attribuer une idée non prouvée"
+
+    if piece.piece_type == chess.PAWN:
+        rang_arrivee = chess.square_rank(coup.to_square)
+        if rang_arrivee in (0, 7):
+            return "pousser le pion jusqu'à une promotion"
+        if chess.square_file(coup.to_square) in (3, 4):
+            return "prendre une place importante au centre avec le pion"
+        if chess.square_rank(coup.from_square) in (1, 6):
+            return "faire avancer un pion de sa case initiale et ouvrir les possibilités de jeu"
+
+    if piece.piece_type != chess.KING:
+        rang_source = chess.square_rank(coup.from_square)
+        rang_initial = 0 if board.turn == chess.WHITE else 7
+        sur_case_centrale = (chess.square_file(coup.to_square) in (3, 4)
+                             and chess.square_rank(coup.to_square) in (3, 4))
+        if rang_source == rang_initial:
+            return f"développer le {nom_piece(piece.piece_type)} et améliorer sa participation au jeu"
+        if sur_case_centrale:
+            return f"placer le {nom_piece(piece.piece_type)} sur une case centrale où il pourra agir davantage"
+
+    if piece.piece_type == chess.KING:
+        return "déplacer le roi vers une autre case"
+
+    return f"améliorer la position du {nom_piece(piece.piece_type)} sans engager une tactique non vérifiée"
+
+
+def plan_coup_stockfish(board, coup):
+    san = board.san(coup)
+    return f"{san} — plan : {plan_du_coup(board, coup)}."
 
 
 if __name__ == "__main__":
