@@ -11,15 +11,13 @@ PAGE = Path(__file__).with_name("page.html")
 SYMBOLES = {2: "?", 4: "??", 6: "?!"}
 
 
-def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None):
+def publier(jeu, bilan=None, synthese=""):
     """Enregistre une partie annotée et renvoie l'adresse de sa page."""
     b = jeu.board()
     positions = [{"fen": b.fen()}]
-    if meilleurs and meilleurs[0]:
-        positions[0]["meilleur_uci"] = meilleurs[0]
-    for index, noeud in enumerate(jeu.mainline(), start=1):
+    for noeud in jeu.mainline():
         texte = " ".join(getattr(noeud, "comments", None) or [noeud.comment])
-        p = {"san": b.san(noeud.move), "coup": noeud.move.uci(),
+        p = {"san": b.san(noeud.move), "coup": noeud.move.uci(), "coach": getattr(noeud, "coach", ""),
              "sym": next((SYMBOLES[n] for n in noeud.nags if n in SYMBOLES), "")}
         ev = re.search(r"[+-]\d+\.\d+|M-?\d+", texte)
         p["eval"] = ev.group() if ev else None
@@ -31,10 +29,6 @@ def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None):
                 pass
         b.push(noeud.move)
         p["fen"] = b.fen()
-        if meilleurs and index < len(meilleurs) and meilleurs[index]:
-            p["meilleur_uci"] = meilleurs[index]
-        if moments and index < len(moments) and moments[index]:
-            p["moment"] = moments[index]
         positions.append(p)
 
     cle = secrets.token_urlsafe(9)

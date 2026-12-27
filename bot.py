@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 import web_analyse
+import coach
 
 MOTEUR = os.getenv("STOCKFISH_PATH", "stockfish")
 if os.path.isfile(MOTEUR):
@@ -44,32 +45,6 @@ VALEURS_PIECES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3,
 def bilan_materiel(board):
     return sum(VALEURS_PIECES.get(piece.piece_type, 0) * (1 if piece.color else -1)
                for piece in board.piece_map().values())
-
-
-def ligne_san(board, pv, limite=5):
-    suite = board.copy(stack=False)
-    san = []
-    for coup in pv[:limite]:
-        if coup not in suite.legal_moves:
-            break
-        san.append(suite.san(coup))
-        suite.push(coup)
-    return " ".join(san)
-
-
-def detail_tactique(board, coup):
-    details = []
-    if board.is_capture(coup):
-        case = board.ep_square if board.is_en_passant(coup) else coup.to_square
-        piece = board.piece_at(case)
-        if piece:
-            nom = {chess.PAWN: "pion", chess.KNIGHT: "cavalier", chess.BISHOP: "fou",
-                   chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}[piece.piece_type]
-            article = "la" if nom in ("tour", "dame") else "le"
-            details.append(f"capture {article} {nom}")
-    if board.gives_check(coup):
-        details.append("donne échec")
-    return " et ".join(details)
 
 
 def commentaire_stockfish(evaluations, bilan, blancs, noirs, resultat):
@@ -146,15 +121,12 @@ async def analyser(jeu):
         b = jeu.board()
         score, pv = await evaluer(b)
         evaluations = [score]
-        meilleurs = [pv[0].uci() if pv else None]
-        moments = [None]
         for noeud in jeu.mainline():
             blanc, coup = b.turn, noeud.move
             meilleur = bool(pv) and pv[0] == coup
             mieux = b.san(pv[0]) if pv else None
-            ligne_meilleure = ligne_san(b, pv)
-            joue = b.san(coup)
             materiel_avant = bilan_materiel(b)
+            avant = b.copy(stack=False)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
             perte = chances(score) - chances(apres)
@@ -181,33 +153,17 @@ async def analyser(jeu):
             else:
                 categorie = "Gaffes"
             bilan[blanc][categorie] += 1
+            noeud.coach = coach.expliquer(avant, coup, pv, pv_apres, apres, categorie)
             nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
             if nag:
                 noeud.nags.add(nag)
                 if mieux:
                     noeud.comments.append(f"Il fallait jouer {mieux}.")
-            commentaire = None
-            if categorie == "Brillants":
-                commentaire = (f"Sacrifice brillant : {joue} est le meilleur coup de Stockfish. "
-                               f"La suite principale est {ligne_meilleure}.")
-            elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
-                commentaire = (f"{categorie} : après {joue}, l'évaluation passe de "
-                               f"{texte_eval(score)} à {texte_eval(apres)}.")
-                if ligne_meilleure:
-                    commentaire += f" La meilleure option était {ligne_meilleure}."
-                ligne_refutation = ligne_san(b, pv_apres)
-                if ligne_refutation:
-                    commentaire += f" Après {joue}, Stockfish trouve {ligne_refutation}."
-                    tactique = detail_tactique(b, pv_apres[0]) if pv_apres else ""
-                    if tactique:
-                        commentaire += f" Sa première réponse {tactique}."
-            moments.append(commentaire)
             score, pv = apres, pv_apres
             evaluations.append(score)
-            meilleurs.append(pv[0].uci() if pv else None)
     finally:
         await moteur.quit()
-    return bilan, evaluations, meilleurs, moments
+    return bilan, evaluations
 
 
 async def traiter(interaction, texte):
@@ -223,7 +179,7 @@ async def traiter(interaction, texte):
     try:
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
-            bilan, evaluations, meilleurs, moments = await analyser(jeu)
+            bilan, evaluations = await analyser(jeu)
         h = jeu.headers
         blancs = h.get("White", "Blancs")
         noirs = h.get("Black", "Noirs")
@@ -232,7 +188,7 @@ async def traiter(interaction, texte):
         nom_blancs = f"{blancs} ({elo_blancs})" if elo_blancs and elo_blancs.isdigit() else blancs
         nom_noirs = f"{noirs} ({elo_noirs})" if elo_noirs and elo_noirs.isdigit() else noirs
         synthese = commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get("Result", "*"))
-        url = web_analyse.publier(jeu, bilan, synthese, meilleurs, moments)
+        url = web_analyse.publier(jeu, bilan, synthese)
         embed = discord.Embed(title="♟️ Analyse de la partie",
                               description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
