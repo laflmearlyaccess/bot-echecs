@@ -11,7 +11,8 @@ import web_analyse
 MOTEUR = os.getenv("STOCKFISH_PATH", "stockfish")
 if os.path.isfile(MOTEUR):
     MOTEUR = os.path.abspath(MOTEUR)
-TEMPS = float(os.getenv("TEMPS_PAR_COUP", "0.5"))      # secondes par position
+TEMPS = float(os.getenv("TEMPS_PAR_COUP", "0.5"))      # conservé pour compatibilité
+PROFONDEUR = int(os.getenv("STOCKFISH_DEPTH", "12"))
 PARALLELE = int(os.getenv("ANALYSES_PARALLELES", "1"))
 FILE_MAX = 4 * PARALLELE
 verrou = asyncio.Semaphore(PARALLELE)
@@ -111,16 +112,18 @@ def lire_pgn(texte):
 
 async def analyser(jeu):
     _, moteur = await chess.engine.popen_uci(MOTEUR)
+    await moteur.configure({"Threads": 1})
 
     async def evaluer(b):
         if b.is_checkmate():
             return chess.engine.PovScore(chess.engine.MateGiven, not b.turn), []
         if b.is_game_over():
             return chess.engine.PovScore(chess.engine.Cp(0), chess.WHITE), []
-        info = await moteur.analyse(b, chess.engine.Limit(time=TEMPS))
+        info = await moteur.analyse(b, chess.engine.Limit(depth=PROFONDEUR))
         return info["score"], info.get("pv", [])
 
     bilan = {c: {nom: 0 for nom in TYPES_COUPS} for c in (chess.WHITE, chess.BLACK)}
+    pertes = {chess.WHITE: [], chess.BLACK: []}
     try:
         b = jeu.board()
         score, pv = await evaluer(b)
@@ -161,6 +164,7 @@ async def analyser(jeu):
             else:
                 categorie = "Gaffes"
             bilan[blanc][categorie] += 1
+            pertes[blanc].append(perte)
             nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
             if nag:
                 noeud.nags.add(nag)
@@ -181,7 +185,7 @@ async def analyser(jeu):
             meilleurs.append(pv[0].uci() if pv else None)
     finally:
         await moteur.quit()
-    return bilan, evaluations, meilleurs, moments
+    return bilan, evaluations, meilleurs, moments, pertes
 
 
 async def traiter(interaction, texte):
@@ -197,7 +201,7 @@ async def traiter(interaction, texte):
     try:
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
-            bilan, evaluations, meilleurs, moments = await analyser(jeu)
+            bilan, evaluations, meilleurs, moments, pertes = await analyser(jeu)
         h = jeu.headers
         blancs = h.get("White", "Blancs")
         noirs = h.get("Black", "Noirs")
@@ -211,11 +215,12 @@ async def traiter(interaction, texte):
                               description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
+            precision = precision_joueur(pertes[couleur])
             joueur = nom_blancs if couleur else nom_noirs
-            embed.add_field(name=f"{nom} — {joueur}"[:256],
+            embed.add_field(name=f"{nom} — {joueur} — Précision : {precision}/100"[:256],
                             value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
                             inline=True)
-        embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
+        embed.set_footer(text=f"Analyse déterministe · Stockfish profondeur {PROFONDEUR} · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label="Voir l'analyse", emoji="♟️", url=url))
@@ -344,6 +349,14 @@ def plan_du_coup(board, coup):
 def plan_coup_stockfish(board, coup):
     """Renvoie uniquement l’idée vérifiable derrière le coup."""
     return plan_du_coup(board, coup)
+
+
+def precision_joueur(pertes):
+    """Précision déterministe : 100 moins la perte moyenne de qualité de position."""
+    if not pertes:
+        return 100
+    moyenne = sum(pertes) / len(pertes)
+    return max(0, min(100, round(100 - moyenne)))
 
 
 if __name__ == "__main__":
