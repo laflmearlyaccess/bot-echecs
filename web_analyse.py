@@ -8,7 +8,9 @@ from aiohttp import web
 ANALYSES = {}  # gardées en mémoire : effacées au redémarrage
 MAX_ANALYSES = 200
 PAGE = Path(__file__).with_name("page.html")
-SYMBOLES = {2: "?", 4: "??", 6: "?!"}
+SYMBOLES = {1: "!", 2: "?", 3: "!!", 4: "??", 6: "?!", 18: "!", 22: "!"}
+CATEGORIES = {3: "Brillant", 18: "Meilleur", 22: "Excellent", 1: "Bon",
+              6: "Imprécision", 2: "Erreur", 4: "Gaffe"}
 
 
 def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None, evaluations=None):
@@ -26,8 +28,10 @@ def publier(jeu, bilan=None, synthese="", meilleurs=None, moments=None, evaluati
     for index, noeud in enumerate(jeu.mainline(), start=1):
         commentaires = getattr(noeud, "comments", None) or []
         texte = " ".join(commentaires)
+        categorie = next((CATEGORIES[n] for n in noeud.nags if n in CATEGORIES), None)
         p = {"san": b.san(noeud.move), "coup": noeud.move.uci(),
-             "sym": next((SYMBOLES[n] for n in noeud.nags if n in SYMBOLES), "")}
+             "sym": next((SYMBOLES[n] for n in noeud.nags if n in SYMBOLES), ""),
+             "categorie": categorie}
         ev = re.search(r"[+-]\d+\.\d+|M-?\d+", texte)
         p["eval"] = ev.group() if ev else None
         mieux = re.search(r"Il fallait jouer ([\w=+#-]+)", texte)

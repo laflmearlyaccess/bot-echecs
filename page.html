@@ -123,14 +123,13 @@ function dessiner(){
 }
 function afficher(){
   dessiner();
-    const vu=i===P.length-1?i:Math.max(0,i-1);
-  $("blanc").style.height=chances(vu)+"%";
+  $("blanc").style.height=chances(i)+"%";
   $("barre").className=inv?"inv":"";
   const p=P[i];
   const avant=i?P[i-1].fen.split(" "):null;
   $("eval").textContent=avant?avant[5]+(avant[1]==="w"?". ":"... ")+p.san:"Position de départ";
   const note=$("note");note.replaceChildren();
-  if(p.sym)el(note,"span",{class:NOMS[p.sym][0]},NOMS[p.sym][1]+". ");
+  if(p.categorie)el(note,"span",{},p.categorie+". ");
   if(p.moment)el(note,"div",{class:"moment"},p.moment);
   const boutonRecommander=$("recommander");
   boutonRecommander.setAttribute("aria-pressed",String(recommander));
@@ -171,7 +170,7 @@ fetch("/api/"+location.pathname.split("/").pop()).then(r=>{if(!r.ok)throw 0;retu
   P.slice(1).forEach((p,k)=>{
     const [,trait,,,,num]=P[k].fen.split(" ");
     if(trait==="w"||k===0){el($("coups"),"span",{},num+".");if(trait==="b")el($("coups"),"span",{},"…")}
-    el($("coups"),"button",{class:p.sym?NOMS[p.sym][0]:""},p.san+p.sym).onclick=()=>aller(k+1);
+    el($("coups"),"button",{},p.san+(p.categorie?" — "+p.categorie:"")).onclick=()=>aller(k+1);
   });
   if(d.synthese)el($("bilan"),"div",{},d.synthese);
   if(d.bilan){

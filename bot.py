@@ -140,8 +140,11 @@ async def analyser(jeu):
             position_avant = b.copy(stack=False)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
-            perte = chances(score) - chances(apres)
-            perte = 0 if meilleur else max(0, perte if blanc else -perte)
+            if blanc:
+                perte = chances(score) - chances(apres)
+            else:
+                perte = (100 - chances(score)) - (100 - chances(apres))
+            perte = 0 if meilleur else max(0, perte)
             noeud.comments = [texte_eval(apres)]
             # sacrifice : matériel après la réponse adverse et la reprise
             suite = b.copy(stack=False)
@@ -165,10 +168,18 @@ async def analyser(jeu):
                 categorie = "Gaffes"
             bilan[blanc][categorie] += 1
             pertes[blanc].append(perte)
-            nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
+            nag = {
+                "Brillants": 3,
+                "Meilleurs": 18,
+                "Excellents": 22,
+                "Bons": 1,
+                "Imprécisions": 6,
+                "Erreurs": 2,
+                "Gaffes": 4,
+            }.get(categorie)
             if nag:
                 noeud.nags.add(nag)
-                if pv:
+                if categorie in ("Imprécisions", "Erreurs", "Gaffes") and pv:
                     noeud.comments.append(f"Il fallait jouer {mieux}.")
             commentaire = None
             if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
@@ -179,7 +190,7 @@ async def analyser(jeu):
                 commentaire = "Le coup joué n'était pas la meilleure continuité. "
                 if pv:
                     commentaire += f"Alternative : {mieux}, {plan_coup_stockfish(position_avant, pv[0])}."
-            moments.append(commentaire if categorie in ("Brillants", "Imprécisions", "Erreurs", "Gaffes") else None)
+            moments.append(commentaire if categorie in ("Brillants", "Meilleurs", "Erreurs", "Gaffes") else None)
             score, pv = apres, pv_apres
             evaluations.append(score)
             meilleurs.append(pv[0].uci() if pv else None)
@@ -352,11 +363,12 @@ def plan_coup_stockfish(board, coup):
 
 
 def precision_joueur(pertes):
-    """Précision déterministe : 100 moins la perte moyenne de qualité de position."""
+    """Note moyenne des coups selon la formule Lichess."""
     if not pertes:
         return 100
-    moyenne = sum(pertes) / len(pertes)
-    return max(0, min(100, round(100 - moyenne)))
+    notes = [max(0, min(100, 103.17 * math.exp(-0.0435 * perte) - 3.17))
+             for perte in pertes]
+    return max(0, min(100, round(sum(notes) / len(notes))))
 
 
 if __name__ == "__main__":
