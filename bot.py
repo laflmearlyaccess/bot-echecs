@@ -165,14 +165,14 @@ async def analyser(jeu):
             if nag:
                 noeud.nags.add(nag)
                 if pv:
-                    noeud.comments.append(f"Alternative : {plan_coup_stockfish(position_avant, pv[0])}")
+                    noeud.comments.append(f"Il fallait jouer {mieux}.")
             commentaire = None
             if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
                 commentaire = plan_coup_stockfish(position_avant, coup)
             elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
                 commentaire = "Le coup joué n'était pas la meilleure continuité. "
                 if pv:
-                    commentaire += f"Alternative : {plan_coup_stockfish(position_avant, pv[0])}"
+                    commentaire += f"Alternative : {mieux}, {plan_coup_stockfish(position_avant, pv[0])}."
             moments.append(commentaire if categorie in ("Brillants", "Imprécisions", "Erreurs", "Gaffes") else None)
             score, pv = apres, pv_apres
             evaluations.append(score)
@@ -204,7 +204,7 @@ async def traiter(interaction, texte):
         nom_blancs = f"{blancs} ({elo_blancs})" if elo_blancs and elo_blancs.isdigit() else blancs
         nom_noirs = f"{noirs} ({elo_noirs})" if elo_noirs and elo_noirs.isdigit() else noirs
         synthese = commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get("Result", "*"))
-        url = web_analyse.publier(jeu, bilan, synthese, meilleurs, moments)
+        url = web_analyse.publier(jeu, bilan, synthese, meilleurs, moments, evaluations)
         embed = discord.Embed(title="♟️ Analyse de la partie",
                               description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):

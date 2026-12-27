@@ -131,8 +131,8 @@ function afficher(){
   boutonRecommander.textContent="Recommander les meilleurs coups : "+(recommander?"activé":"désactivé");
   const boutonContinuer=$("continuer");
   const momentSuivant=P.findIndex((position,n)=>n>i&&position.moment);
-  boutonContinuer.disabled=momentSuivant<0;
-  boutonContinuer.textContent=momentSuivant<0?"Aucun autre moment clé":"Continuer →";
+  boutonContinuer.disabled=i===P.length-1;
+  boutonContinuer.textContent=momentSuivant<0?"Voir la fin →":"Continuer →";
   document.querySelectorAll("#coups button").forEach((b,n)=>{
     b.classList.toggle("actif",n+1===i);
     if(n+1===i){const c=$("coups");c.scrollTop=b.offsetTop-c.offsetTop-c.clientHeight/2}
@@ -144,14 +144,15 @@ function afficher(){
 }
 function aller(n){lecture++;i=Math.max(0,Math.min(n,P.length-1));afficher()}
 async function continuer(){
-  const momentSuivant=P.findIndex((position,n)=>n>i&&position.moment);
-  if(momentSuivant<0)return;
+  const momentTrouve=P.findIndex((position,n)=>n>i&&position.moment);
+  const destination=momentTrouve<0?P.length-1:momentTrouve;
+  if(destination===i)return;
   const sequence=++lecture;
-  for(let n=i+1;n<=momentSuivant;n++){
+  for(let n=i+1;n<=destination;n++){
     if(sequence!==lecture)return;
     i=n;
     afficher();
-    if(n<momentSuivant)await new Promise(resolve=>setTimeout(resolve,360));
+    if(n<destination)await new Promise(resolve=>setTimeout(resolve,360));
   }
 }
 function action(v){
