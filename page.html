@@ -36,6 +36,7 @@ nav button{flex:1;text-align:center;background:var(--carte);border:1px solid var
 #recommander[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}#gauche{margin:auto}#droite{max-width:560px;margin:auto}}
 #barre{border:1px solid #777}
+.alternative{color:#d33;font-weight:700}
 </style>
 <main>
  <h1 id="titre">Chargement…</h1>
@@ -120,6 +121,12 @@ function dessiner(){
     el(svg,"line",{x1:a+.5,y1:b+.5,x2:c+.5,y2:d+.5,stroke:"#2b7a2b","stroke-width":.16,"stroke-linecap":"round",opacity:.85});
     el(svg,"circle",{cx:c+.5,cy:d+.5,r:.22,fill:"#2b7a2b",opacity:.85});
   }
+  if((P[i].categorie=== "Erreurs"||P[i].categorie=== "Gaffes"||P[i].categorie=== "Erreur"||P[i].categorie=== "Gaffe")&&P[i].mieux_uci){
+    const r=P[i].mieux_uci;
+    const [a,b]=xy(r.slice(0,2)),[c,d]=xy(r.slice(2,4));
+    el(svg,"line",{x1:a+.5,y1:b+.5,x2:c+.5,y2:d+.5,stroke:"#d33","stroke-width":.16,"stroke-linecap":"round",opacity:.95});
+    el(svg,"circle",{cx:c+.5,cy:d+.5,r:.22,fill:"#d33",opacity:.95});
+  }
   positionDessinee=i;
 }
 function afficher(){
@@ -132,7 +139,17 @@ function afficher(){
   $("eval").textContent=avant?avant[5]+(avant[1]==="w"?". ":"... ")+p.san:"Position de départ";
   const note=$("note");note.replaceChildren();
   if(p.categorie)el(note,"strong",{class:CAT[p.categorie][0]},CAT[p.categorie][1]);
-  if(p.moment)el(note,"div",{class:"moment"},p.moment);
+  if(p.moment){
+    if((p.categorie=== "Erreurs"||p.categorie=== "Gaffes")&&p.mieux){
+      const div=el(note,"div",{class:"moment"});
+      const debut=p.moment.indexOf(p.mieux);
+      if(debut>=0){
+        div.append(document.createTextNode(p.moment.slice(0,debut)));
+        el(div,"strong",{class:"alternative"},p.mieux);
+        div.append(document.createTextNode(p.moment.slice(debut+p.mieux.length)));
+      }else div.textContent=p.moment;
+    }else el(note,"div",{class:"moment"},p.moment);
+  }
   const boutonRecommander=$("recommander");
   boutonRecommander.setAttribute("aria-pressed",String(recommander));
   boutonRecommander.textContent="Recommander les meilleurs coups : "+(recommander?"activé":"désactivé");

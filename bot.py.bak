@@ -11,7 +11,8 @@ import web_analyse
 MOTEUR = os.getenv("STOCKFISH_PATH", "stockfish")
 if os.path.isfile(MOTEUR):
     MOTEUR = os.path.abspath(MOTEUR)
-TEMPS = float(os.getenv("TEMPS_PAR_COUP", "0.5"))      # secondes par position
+TEMPS = float(os.getenv("TEMPS_PAR_COUP", "0.5"))      # conservé pour compatibilité
+PROFONDEUR = int(os.getenv("STOCKFISH_DEPTH", "12"))
 PARALLELE = int(os.getenv("ANALYSES_PARALLELES", "1"))
 FILE_MAX = 4 * PARALLELE
 verrou = asyncio.Semaphore(PARALLELE)
@@ -111,16 +112,18 @@ def lire_pgn(texte):
 
 async def analyser(jeu):
     _, moteur = await chess.engine.popen_uci(MOTEUR)
+    await moteur.configure({"Threads": 1})
 
     async def evaluer(b):
         if b.is_checkmate():
             return chess.engine.PovScore(chess.engine.MateGiven, not b.turn), []
         if b.is_game_over():
             return chess.engine.PovScore(chess.engine.Cp(0), chess.WHITE), []
-        info = await moteur.analyse(b, chess.engine.Limit(time=TEMPS))
+        info = await moteur.analyse(b, chess.engine.Limit(depth=PROFONDEUR))
         return info["score"], info.get("pv", [])
 
     bilan = {c: {nom: 0 for nom in TYPES_COUPS} for c in (chess.WHITE, chess.BLACK)}
+    pertes = {chess.WHITE: [], chess.BLACK: []}
     try:
         b = jeu.board()
         score, pv = await evaluer(b)
@@ -137,8 +140,11 @@ async def analyser(jeu):
             position_avant = b.copy(stack=False)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
-            perte = chances(score) - chances(apres)
-            perte = 0 if meilleur else max(0, perte if blanc else -perte)
+            if blanc:
+                perte = chances(score) - chances(apres)
+            else:
+                perte = (100 - chances(score)) - (100 - chances(apres))
+            perte = 0 if meilleur else max(0, perte)
             noeud.comments = [texte_eval(apres)]
             # sacrifice : matériel après la réponse adverse et la reprise
             suite = b.copy(stack=False)
@@ -161,25 +167,36 @@ async def analyser(jeu):
             else:
                 categorie = "Gaffes"
             bilan[blanc][categorie] += 1
-            nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
+            pertes[blanc].append(perte)
+            nag = {
+                "Brillants": 3,
+                "Meilleurs": 18,
+                "Excellents": 22,
+                "Bons": 1,
+                "Imprécisions": 6,
+                "Erreurs": 2,
+                "Gaffes": 4,
+            }.get(categorie)
             if nag:
                 noeud.nags.add(nag)
-                if pv:
+                if categorie in ("Imprécisions", "Erreurs", "Gaffes") and pv:
                     noeud.comments.append(f"Il fallait jouer {mieux}.")
             commentaire = None
             if categorie in ("Brillants", "Meilleurs", "Excellents", "Bons"):
                 commentaire = plan_coup_stockfish(position_avant, coup)
+                if categorie == "Brillants":
+                    commentaire = f"Superbe sacrifice. L'idée : {commentaire}."
             elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
                 commentaire = "Le coup joué n'était pas la meilleure continuité. "
                 if pv:
                     commentaire += f"Alternative : {mieux}, {plan_coup_stockfish(position_avant, pv[0])}."
-            moments.append(commentaire if categorie in ("Brillants", "Imprécisions", "Erreurs", "Gaffes") else None)
+            moments.append(commentaire if categorie in ("Brillants", "Meilleurs", "Erreurs", "Gaffes") else None)
             score, pv = apres, pv_apres
             evaluations.append(score)
             meilleurs.append(pv[0].uci() if pv else None)
     finally:
         await moteur.quit()
-    return bilan, evaluations, meilleurs, moments
+    return bilan, evaluations, meilleurs, moments, pertes
 
 
 async def traiter(interaction, texte):
@@ -195,7 +212,7 @@ async def traiter(interaction, texte):
     try:
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
-            bilan, evaluations, meilleurs, moments = await analyser(jeu)
+            bilan, evaluations, meilleurs, moments, pertes = await analyser(jeu)
         h = jeu.headers
         blancs = h.get("White", "Blancs")
         noirs = h.get("Black", "Noirs")
@@ -209,11 +226,12 @@ async def traiter(interaction, texte):
                               description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
+            precision = precision_joueur(pertes[couleur])
             joueur = nom_blancs if couleur else nom_noirs
-            embed.add_field(name=f"{nom} — {joueur}"[:256],
+            embed.add_field(name=f"{nom} — {joueur} — Précision : {precision}/100"[:256],
                             value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
                             inline=True)
-        embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
+        embed.set_footer(text=f"Analyse déterministe · Stockfish profondeur {PROFONDEUR} · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label="Voir l'analyse", emoji="♟️", url=url))
@@ -287,19 +305,24 @@ def nom_piece(type_piece):
             chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}[type_piece]
 
 
+def avec_article(type_piece):
+    article = "la " if type_piece in (chess.ROOK, chess.QUEEN) else "le "
+    return article + nom_piece(type_piece)
+
+
 def plan_du_coup(board, coup):
     """Explique uniquement une idée vérifiable sur la position avant le coup."""
     if board.is_castling(coup):
         return "effectuer le roque et déplacer le roi avec la tour"
 
     if board.is_en_passant(coup):
-        return "appliquer la règle de prise en passant et éviter qu'un pion adverse passe"
+        return "prendre le pion adverse en passant"
 
     if board.is_capture(coup):
         case = board.ep_square if board.is_en_passant(coup) else coup.to_square
         piece = board.piece_at(case)
         if piece:
-            return f"prendre le {nom_piece(piece.piece_type)} adverse"
+            return f"prendre {avec_article(piece.piece_type)} adverse"
         return "prendre une pièce adverse"
 
     if board.gives_check(coup):
@@ -323,20 +346,29 @@ def plan_du_coup(board, coup):
         rang_initial = 0 if board.turn == chess.WHITE else 7
         sur_case_centrale = (chess.square_file(coup.to_square) in (3, 4)
                              and chess.square_rank(coup.to_square) in (3, 4))
-        if rang_source == rang_initial:
-            return f"développer le {nom_piece(piece.piece_type)} et améliorer sa participation au jeu"
+        if rang_source == rang_initial and chess.square_rank(coup.to_square) != rang_initial:
+            return f"développer {avec_article(piece.piece_type)} et améliorer sa participation au jeu"
         if sur_case_centrale:
-            return f"placer le {nom_piece(piece.piece_type)} sur une case centrale où il pourra agir davantage"
+            return f"placer {avec_article(piece.piece_type)} sur une case centrale pour gagner en activité"
 
     if piece.piece_type == chess.KING:
         return "déplacer le roi vers une autre case"
 
-    return f"améliorer la position du {nom_piece(piece.piece_type)} sans engager une tactique non vérifiée"
+    return f"trouver une meilleure case pour {avec_article(piece.piece_type)}"
 
 
 def plan_coup_stockfish(board, coup):
     """Renvoie uniquement l’idée vérifiable derrière le coup."""
     return plan_du_coup(board, coup)
+
+
+def precision_joueur(pertes):
+    """Note moyenne des coups selon la formule Lichess."""
+    if not pertes:
+        return 100
+    notes = [max(0, min(100, 103.17 * math.exp(-0.0435 * perte) - 3.17))
+             for perte in pertes]
+    return max(0, min(100, round(sum(notes) / len(notes))))
 
 
 if __name__ == "__main__":
