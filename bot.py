@@ -46,6 +46,32 @@ def bilan_materiel(board):
                for piece in board.piece_map().values())
 
 
+def ligne_san(board, pv, limite=5):
+    suite = board.copy(stack=False)
+    san = []
+    for coup in pv[:limite]:
+        if coup not in suite.legal_moves:
+            break
+        san.append(suite.san(coup))
+        suite.push(coup)
+    return " ".join(san)
+
+
+def detail_tactique(board, coup):
+    details = []
+    if board.is_capture(coup):
+        case = board.ep_square if board.is_en_passant(coup) else coup.to_square
+        piece = board.piece_at(case)
+        if piece:
+            nom = {chess.PAWN: "pion", chess.KNIGHT: "cavalier", chess.BISHOP: "fou",
+                   chess.ROOK: "tour", chess.QUEEN: "dame", chess.KING: "roi"}[piece.piece_type]
+            article = "la" if nom in ("tour", "dame") else "le"
+            details.append(f"capture {article} {nom}")
+    if board.gives_check(coup):
+        details.append("donne échec")
+    return " et ".join(details)
+
+
 def commentaire_stockfish(evaluations, bilan, blancs, noirs, resultat):
     chances_blanches = [chances(score) for score in evaluations]
     ecarts = [chance - 50 for chance in chances_blanches]
@@ -126,6 +152,7 @@ async def analyser(jeu):
             blanc, coup = b.turn, noeud.move
             meilleur = bool(pv) and pv[0] == coup
             mieux = b.san(pv[0]) if pv else None
+            ligne_meilleure = ligne_san(b, pv)
             joue = b.san(coup)
             materiel_avant = bilan_materiel(b)
             b.push(coup)
@@ -161,11 +188,19 @@ async def analyser(jeu):
                     noeud.comments.append(f"Il fallait jouer {mieux}.")
             commentaire = None
             if categorie == "Brillants":
-                commentaire = "Sacrifice de matériel retenu comme meilleur coup par Stockfish."
+                commentaire = (f"Sacrifice brillant : {joue} est le meilleur coup de Stockfish. "
+                               f"La suite principale est {ligne_meilleure}.")
             elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
-                commentaire = (f"{categorie} : {joue} fait passer l'évaluation de "
-                               f"{texte_eval(score)} à {texte_eval(apres)}."
-                               + (f" Stockfish recommandait {mieux}." if mieux else ""))
+                commentaire = (f"{categorie} : après {joue}, l'évaluation passe de "
+                               f"{texte_eval(score)} à {texte_eval(apres)}.")
+                if ligne_meilleure:
+                    commentaire += f" La meilleure option était {ligne_meilleure}."
+                ligne_refutation = ligne_san(b, pv_apres)
+                if ligne_refutation:
+                    commentaire += f" Après {joue}, Stockfish trouve {ligne_refutation}."
+                    tactique = detail_tactique(b, pv_apres[0]) if pv_apres else ""
+                    if tactique:
+                        commentaire += f" Sa première réponse {tactique}."
             moments.append(commentaire)
             score, pv = apres, pv_apres
             evaluations.append(score)

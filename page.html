@@ -54,7 +54,7 @@ nav button{flex:1;text-align:center;background:var(--carte);border:1px solid var
 const $=id=>document.getElementById(id);
 const PIECES={p:"♟",n:"♞",b:"♝",r:"♜",q:"♛",k:"♚"};
 const NOMS={"??":["g","Gaffe"],"?":["e","Erreur"],"?!":["i","Imprécision"]};
-let P,i=0,inv=false,recommander=true;
+let P,i=0,inv=false,recommander=true,positionDessinee=-1,lecture=0;
 
 function el(parent,nom,attrs={},texte){
   const e=nom==="button"||nom==="span"||nom==="div"?document.createElement(nom):document.createElementNS("http://www.w3.org/2000/svg",nom);
@@ -73,8 +73,22 @@ function xy(c){ // "e4" -> colonne, ligne
   const x=c.charCodeAt(0)-97,y=8-c[1];
   return inv?[7-x,7-y]:[x,y];
 }
+function mouvementsVisuels(){
+  if(positionDessinee<0||Math.abs(i-positionDessinee)!==1)return [];
+  const avance=i>positionDessinee;
+  const uci=P[avance?i:positionDessinee].coup;
+  if(!uci)return [];
+  const origine=uci.slice(0,2),destination=uci.slice(2,4);
+  const mouvements=[{from:origine,to:destination}];
+  if(origine[0]==="e"&&(destination[0]==="c"||destination[0]==="g")&&origine[1]===destination[1]){
+    const rang=origine[1],roi=destination[0]==="g";
+    mouvements.push({from:(roi?"h":"a")+rang,to:(roi?"f":"d")+rang});
+  }
+  return avance?mouvements:mouvements.map(m=>({from:m.to,to:m.from}));
+}
 function dessiner(){
   const n=i, svg=$("plateau");
+  const animations=new Map(mouvementsVisuels().map(m=>[m.to,m]));
   svg.replaceChildren();
   const dernier=n?P[n].coup:"";
   P[n].fen.split(" ")[0].split("/").forEach((rang,y)=>{
@@ -85,8 +99,13 @@ function dessiner(){
       el(svg,"rect",{x:cx,y:cy,width:1,height:1,fill:(x+y)%2?(vu?"#aaa23a":"#b58863"):(vu?"#cdd26a":"#f0d9b5")});
       if(c!==" "){
         const blanc=c===c.toUpperCase();
-        el(svg,"text",{x:cx+.5,y:cy+.79,"font-size":.82,"text-anchor":"middle","font-family":"'Segoe UI Symbol','DejaVu Sans',sans-serif",
-          fill:blanc?"#fff":"#111",stroke:"#111","stroke-width":blanc?.03:0},PIECES[c.toLowerCase()]+"\uFE0E");
+        const piece=el(svg,"text",{x:cx+.5,y:cy+.79,"font-size":.82,"text-anchor":"middle","font-family":"'Segoe UI Symbol','DejaVu Sans',sans-serif",
+          fill:blanc?"#fff":"#111",stroke:"#111","stroke-width":blanc?.03:0},PIECES[c.toLowerCase()] +"\uFE0E");
+        const mouvement=animations.get(nom);
+        if(mouvement&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+          const [fx,fy]=xy(mouvement.from),[tx,ty]=xy(mouvement.to);
+          el(piece,"animateTransform",{attributeName:"transform",type:"translate",from:`${fx-tx} ${fy-ty}`,to:"0 0",dur:"260ms",calcMode:"spline",keyTimes:"0;1",keySplines:"0.22 1 0.36 1",additive:"sum",fill:"freeze"});
+        }
       }
       x++;
     }
@@ -97,6 +116,7 @@ function dessiner(){
     el(svg,"line",{x1:a+.5,y1:b+.5,x2:c+.5,y2:d+.5,stroke:"#2b7a2b","stroke-width":.16,"stroke-linecap":"round",opacity:.85});
     el(svg,"circle",{cx:c+.5,cy:d+.5,r:.22,fill:"#2b7a2b",opacity:.85});
   }
+  positionDessinee=i;
 }
 function afficher(){
   dessiner();
@@ -124,10 +144,17 @@ function afficher(){
   el(g,"path",{d:"M0 100"+P.map((_,n)=>` L${n*w} ${100-chances(n)}`).join("")+" L100 100Z",fill:"#eee"});
   el(g,"line",{x1:i*w,x2:i*w,y1:0,y2:100,stroke:"#2b7a2b","stroke-width":2,"vector-effect":"non-scaling-stroke"});
 }
-function aller(n){i=Math.max(0,Math.min(n,P.length-1));afficher()}
-function continuer(){
+function aller(n){lecture++;i=Math.max(0,Math.min(n,P.length-1));afficher()}
+async function continuer(){
   const momentSuivant=P.findIndex((position,n)=>n>i&&position.moment);
-  if(momentSuivant>=0)aller(momentSuivant);
+  if(momentSuivant<0)return;
+  const sequence=++lecture;
+  for(let n=i+1;n<=momentSuivant;n++){
+    if(sequence!==lecture)return;
+    i=n;
+    afficher();
+    if(n<momentSuivant)await new Promise(resolve=>setTimeout(resolve,360));
+  }
 }
 function action(v){
   if(v==="inv"){inv=!inv;afficher()}
