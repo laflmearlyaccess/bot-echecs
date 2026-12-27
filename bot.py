@@ -1,13 +1,12 @@
 import asyncio, io, math, os, shutil
 
-import aiohttp
-from aiohttp import web
 import chess, chess.engine, chess.pgn
 import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
 load_dotenv()
+import web_analyse
 
 MOTEUR = os.getenv("STOCKFISH_PATH", "stockfish")
 if os.path.isfile(MOTEUR):
@@ -124,13 +123,18 @@ async def analyser(jeu):
         for noeud in jeu.mainline():
             blanc, coup = b.turn, noeud.move
             meilleur = bool(pv) and pv[0] == coup
+            mieux = b.san(pv[0]) if pv else None
             materiel_avant = bilan_materiel(b)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
             perte = chances(score) - chances(apres)
             perte = 0 if meilleur else max(0, perte if blanc else -perte)
             noeud.comments = [texte_eval(apres)]
-            variation_materielle = bilan_materiel(b) - materiel_avant
+            # sacrifice : matériel après la réponse adverse et la reprise
+            suite = b.copy(stack=False)
+            for reponse in pv_apres[:2]:
+                suite.push(reponse)
+            variation_materielle = bilan_materiel(suite) - materiel_avant
             perte_materielle = -variation_materielle if blanc else variation_materielle
             if meilleur and perte_materielle >= 1:
                 categorie = "Brillants"
@@ -150,27 +154,13 @@ async def analyser(jeu):
             nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
             if nag:
                 noeud.nags.add(nag)
+                if mieux:
+                    noeud.comments.append(f"Il fallait jouer {mieux}.")
             score, pv = apres, pv_apres
             evaluations.append(score)
     finally:
         await moteur.quit()
     return bilan, evaluations
-
-
-async def importer_lichess(pgn):
-    """Envoie la partie sur Lichess et renvoie le lien, ou None en cas d'échec."""
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
-            async with session.post("https://lichess.org/api/import", data={"pgn": pgn},
-                                    headers={"Accept": "application/json"}) as r:
-                if r.status != 200:
-                    print("Lichess a répondu", r.status)
-                    return None
-                url = (await r.json()).get("url", "")
-                return url if url.startswith("https://lichess.org/") else None
-    except Exception as e:
-        print("Erreur Lichess :", repr(e))
-        return None
 
 
 async def traiter(interaction, texte):
@@ -187,7 +177,6 @@ async def traiter(interaction, texte):
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
             bilan, evaluations = await analyser(jeu)
-        url = await importer_lichess(str(jeu))
         h = jeu.headers
         blancs = h.get("White", "Blancs")
         noirs = h.get("Black", "Noirs")
@@ -195,25 +184,21 @@ async def traiter(interaction, texte):
         elo_noirs = h.get("BlackElo")
         nom_blancs = f"{blancs} ({elo_blancs})" if elo_blancs and elo_blancs.isdigit() else blancs
         nom_noirs = f"{noirs} ({elo_noirs})" if elo_noirs and elo_noirs.isdigit() else noirs
-        embed = discord.Embed(
-            title="♟️ Analyse de la partie",
-            description=(f"**Synthèse Stockfish :** "
-                         f"{commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get('Result', '*'))}"))
+        synthese = commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get("Result", "*"))
+        url = web_analyse.publier(jeu, bilan, synthese)
+        embed = discord.Embed(title="♟️ Analyse de la partie",
+                              description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
             joueur = nom_blancs if couleur else nom_noirs
-            embed.add_field(name=f"{nom} — {joueur}",
+            embed.add_field(name=f"{nom} — {joueur}"[:256],
                             value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
                             inline=True)
         embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
         view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="Voir l'analyse" if url else "Ouvrir Lichess",
-                                        emoji="♟️", url=url or "https://lichess.org/analysis"))
-        if not url:
-            embed.description += "\n\n*Import Lichess indisponible : colle le PGN joint dans l'analyse.*"
-        options = {"view": view}
-        await interaction.followup.send(embed=embed, file=fichier, ephemeral=True, **options)
+        view.add_item(discord.ui.Button(label="Voir l'analyse", emoji="♟️", url=url))
+        await interaction.followup.send(embed=embed, file=fichier, view=view, ephemeral=True)
     except Exception as e:
         print("Erreur d'analyse :", repr(e))
         await interaction.followup.send("L'analyse a échoué.", ephemeral=True)
@@ -245,15 +230,7 @@ class Bot(discord.Client):
         self.tree = app_commands.CommandTree(self)
 
     async def setup_hook(self):
-        if os.getenv("PORT"):  # hébergeur web (Render) : page de vie pour UptimeRobot
-            async def vie(requete):
-                return web.Response(text="ok")
-
-            app = web.Application()
-            app.router.add_get("/", vie)
-            runner = web.AppRunner(app)
-            await runner.setup()
-            await web.TCPSite(runner, "0.0.0.0", int(os.environ["PORT"])).start()
+        await web_analyse.demarrer()
         self.add_view(Panneau())
         await self.tree.sync()
 
