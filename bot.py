@@ -120,10 +120,13 @@ async def analyser(jeu):
         b = jeu.board()
         score, pv = await evaluer(b)
         evaluations = [score]
+        meilleurs = [pv[0].uci() if pv else None]
+        moments = [None]
         for noeud in jeu.mainline():
             blanc, coup = b.turn, noeud.move
             meilleur = bool(pv) and pv[0] == coup
             mieux = b.san(pv[0]) if pv else None
+            joue = b.san(coup)
             materiel_avant = bilan_materiel(b)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
@@ -156,11 +159,20 @@ async def analyser(jeu):
                 noeud.nags.add(nag)
                 if mieux:
                     noeud.comments.append(f"Il fallait jouer {mieux}.")
+            commentaire = None
+            if categorie == "Brillants":
+                commentaire = "Sacrifice de matériel retenu comme meilleur coup par Stockfish."
+            elif categorie in ("Imprécisions", "Erreurs", "Gaffes"):
+                commentaire = (f"{categorie} : {joue} fait passer l'évaluation de "
+                               f"{texte_eval(score)} à {texte_eval(apres)}."
+                               + (f" Stockfish recommandait {mieux}." if mieux else ""))
+            moments.append(commentaire)
             score, pv = apres, pv_apres
             evaluations.append(score)
+            meilleurs.append(pv[0].uci() if pv else None)
     finally:
         await moteur.quit()
-    return bilan, evaluations
+    return bilan, evaluations, meilleurs, moments
 
 
 async def traiter(interaction, texte):
@@ -176,7 +188,7 @@ async def traiter(interaction, texte):
     try:
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
-            bilan, evaluations = await analyser(jeu)
+            bilan, evaluations, meilleurs, moments = await analyser(jeu)
         h = jeu.headers
         blancs = h.get("White", "Blancs")
         noirs = h.get("Black", "Noirs")
@@ -185,7 +197,7 @@ async def traiter(interaction, texte):
         nom_blancs = f"{blancs} ({elo_blancs})" if elo_blancs and elo_blancs.isdigit() else blancs
         nom_noirs = f"{noirs} ({elo_noirs})" if elo_noirs and elo_noirs.isdigit() else noirs
         synthese = commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get("Result", "*"))
-        url = web_analyse.publier(jeu, bilan, synthese)
+        url = web_analyse.publier(jeu, bilan, synthese, meilleurs, moments)
         embed = discord.Embed(title="♟️ Analyse de la partie",
                               description=f"**Synthèse Stockfish :** {synthese}")
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
