@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Analyse</title>
+<style>
+:root{--fond:#f4f3f0;--carte:#fff;--texte:#222;--gris:#777;--trait:#ddd}
+@media(prefers-color-scheme:dark){:root{--fond:#181818;--carte:#222;--texte:#ddd;--gris:#999;--trait:#383838}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--texte);font:15px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px;display:flex;flex-wrap:wrap;gap:16px}
+h1{width:100%;margin:0;font-size:18px;font-weight:600}
+#gauche{flex:1 1 340px;max-width:560px}
+#haut{display:flex;gap:8px}
+#barre{width:18px;background:#333;position:relative;flex:none}
+#blanc{position:absolute;left:0;right:0;bottom:0;height:50%;background:#eee;transition:height .2s}
+#barre.inv #blanc{bottom:auto;top:0}
+svg{display:block;width:100%}
+#plateau{aspect-ratio:1;flex:1}
+#graphe{height:70px;background:#555;margin-top:8px;cursor:pointer}
+#droite{flex:1 1 240px;display:flex;flex-direction:column;gap:8px}
+.carte{background:var(--carte);border:1px solid var(--trait);border-radius:4px;padding:8px 10px}
+#coups{display:grid;grid-template-columns:3em 1fr 1fr;align-content:start;max-height:360px;overflow:auto}
+#coups span{color:var(--gris)}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:3px;padding:2px 6px;text-align:left;cursor:pointer}
+button.actif{background:var(--trait)}
+.g{color:#d33}.e{color:#e67300}.i{color:#b59000}
+nav{display:flex;gap:4px}
+nav button{flex:1;text-align:center;background:var(--carte);border:1px solid var(--trait)}
+</style>
+<main>
+ <h1 id="titre">Chargement…</h1>
+ <div id="gauche">
+  <div id="haut"><div id="barre"><div id="blanc"></div></div><svg id="plateau" viewBox="0 0 8 8"></svg></div>
+  <svg id="graphe" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+ </div>
+ <div id="droite">
+  <div class="carte"><strong id="eval"></strong><div id="note"></div></div>
+  <div class="carte" id="coups"></div>
+  <nav><button data-va="debut">|‹</button><button data-va="-1">‹</button><button data-va="1">›</button><button data-va="fin">›|</button><button data-va="inv">⇅</button></nav>
+  <div class="carte" id="bilan"></div>
+ </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const PIECES={p:"♟",n:"♞",b:"♝",r:"♜",q:"♛",k:"♚"};
+const NOMS={"??":["g","Gaffe"],"?":["e","Erreur"],"?!":["i","Imprécision"]};
+let P,i=0,inv=false,conseil=false;
+
+function el(parent,nom,attrs={},texte){
+  const e=nom==="button"||nom==="span"||nom==="div"?document.createElement(nom):document.createElementNS("http://www.w3.org/2000/svg",nom);
+  for(const k in attrs)e.setAttribute(k,attrs[k]);
+  if(texte!==undefined)e.textContent=texte;
+  parent.append(e);return e;
+}
+// chances des Blancs, de 0 à 100
+function chances(n){
+  const v=P[n].eval;
+  if(!v)return 50;
+  if(v[0]==="M"){const m=+v.slice(1);return m>0||(m===0&&P[n].fen.split(" ")[1]==="b")?100:0}
+  return 100/(1+Math.exp(-0.368208*v));
+}
+function xy(c){ // "e4" -> colonne, ligne
+  const x=c.charCodeAt(0)-97,y=8-c[1];
+  return inv?[7-x,7-y]:[x,y];
+}
+function dessiner(){
+  const n=conseil?i-1:i, svg=$("plateau");
+  svg.replaceChildren();
+  const dernier=n?P[n].coup:"";
+  P[n].fen.split(" ")[0].split("/").forEach((rang,y)=>{
+    let x=0;
+    for(const c of rang.replace(/\d/g,d=>" ".repeat(d))){
+      const nom="abcdefgh"[x]+(8-y),[cx,cy]=xy(nom);
+      const vu=dernier.startsWith(nom)||dernier.slice(2,4)===nom;
+      el(svg,"rect",{x:cx,y:cy,width:1,height:1,fill:(x+y)%2?(vu?"#aaa23a":"#b58863"):(vu?"#cdd26a":"#f0d9b5")});
+      if(c!==" "){
+        const blanc=c===c.toUpperCase();
+        el(svg,"text",{x:cx+.5,y:cy+.79,"font-size":.82,"text-anchor":"middle","font-family":"'Segoe UI Symbol','DejaVu Sans',sans-serif",
+          fill:blanc?"#fff":"#111",stroke:"#111","stroke-width":blanc?.03:0},PIECES[c.toLowerCase()]+"\uFE0E");
+      }
+      x++;
+    }
+  });
+  if(conseil){
+    const u=P[i].mieux_uci,[a,b]=xy(u.slice(0,2)),[c,d]=xy(u.slice(2,4));
+    el(svg,"line",{x1:a+.5,y1:b+.5,x2:c+.5,y2:d+.5,stroke:"#2b7a2b","stroke-width":.16,"stroke-linecap":"round",opacity:.85});
+    el(svg,"circle",{cx:c+.5,cy:d+.5,r:.22,fill:"#2b7a2b",opacity:.85});
+  }
+}
+function afficher(){
+  dessiner();
+  $("blanc").style.height=chances(i)+"%";
+  $("barre").className=inv?"inv":"";
+  const p=P[i];
+  $("eval").textContent=p.eval||"Position de départ";
+  const note=$("note");note.replaceChildren();
+  if(p.sym){
+    el(note,"span",{class:NOMS[p.sym][0]},NOMS[p.sym][1]+" ");
+    if(p.mieux)el(note,"button",{},conseil?"Revenir au coup joué":"Voir le meilleur coup : "+p.mieux).onclick=()=>{conseil=!conseil;afficher()};
+  }
+  document.querySelectorAll("#coups button").forEach((b,n)=>{
+    b.classList.toggle("actif",n+1===i);
+    if(n+1===i){const c=$("coups");c.scrollTop=b.offsetTop-c.offsetTop-c.clientHeight/2}
+  });
+  const g=$("graphe");g.replaceChildren();
+  const w=100/(P.length-1);
+  el(g,"path",{d:"M0 100"+P.map((_,n)=>` L${n*w} ${100-chances(n)}`).join("")+" L100 100Z",fill:"#eee"});
+  el(g,"line",{x1:i*w,x2:i*w,y1:0,y2:100,stroke:"#2b7a2b","stroke-width":2,"vector-effect":"non-scaling-stroke"});
+}
+function aller(n){i=Math.max(0,Math.min(n,P.length-1));conseil=false;afficher()}
+function action(v){
+  if(v==="inv"){inv=!inv;afficher()}
+  else aller(v==="debut"?0:v==="fin"?P.length-1:i+ +v);
+}
+fetch("/api/"+location.pathname.split("/").pop()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  P=d.positions;
+  $("titre").textContent=`${d.blancs} – ${d.noirs}  ${d.resultat}`;
+  P.slice(1).forEach((p,k)=>{
+    const [,trait,,,,num]=P[k].fen.split(" ");
+    if(trait==="w"||k===0){el($("coups"),"span",{},num+".");if(trait==="b")el($("coups"),"span",{},"…")}
+    el($("coups"),"button",{class:p.sym?NOMS[p.sym][0]:""},p.san+p.sym).onclick=()=>aller(k+1);
+  });
+  if(d.synthese)el($("bilan"),"div",{},d.synthese);
+  if(d.bilan){
+    for(const [camp,types] of Object.entries(d.bilan))
+      el($("bilan"),"div",{},camp+" : "+Object.entries(types).map(([k,v])=>`${k.toLowerCase()} ${v}`).join(", "));
+  }else for(const [camp,t] of [["Blancs","w"],["Noirs","b"]]){
+    const s=P.filter((p,n)=>n&&P[n-1].fen.split(" ")[1]===t).map(p=>p.sym);
+    const nb=x=>s.filter(y=>y===x).length;
+    el($("bilan"),"div",{},`${camp} : ${nb("??")} gaffes, ${nb("?")} erreurs, ${nb("?!")} imprécisions`);
+  }
+  document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>action(b.dataset.va));
+  $("graphe").onclick=e=>{const r=$("graphe").getBoundingClientRect();aller(Math.round((e.clientX-r.left)/r.width*(P.length-1)))};
+  onkeydown=e=>{if(e.key==="ArrowLeft")action(-1);if(e.key==="ArrowRight")action(1)};
+  afficher();
+}).catch(()=>$("titre").textContent="Analyse introuvable ou expirée. Relance-la depuis Discord.");
+</script>

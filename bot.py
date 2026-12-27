@@ -36,6 +36,62 @@ def texte_eval(score):
     return f"{s.score() / 100:+.2f}"
 
 
+TYPES_COUPS = ("Brillants", "Meilleurs", "Excellents", "Bons",
+              "Imprécisions", "Erreurs", "Gaffes")
+VALEURS_PIECES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3,
+                  chess.ROOK: 5, chess.QUEEN: 9}
+
+
+def bilan_materiel(board):
+    return sum(VALEURS_PIECES.get(piece.piece_type, 0) * (1 if piece.color else -1)
+               for piece in board.piece_map().values())
+
+
+def commentaire_stockfish(evaluations, bilan, blancs, noirs, resultat):
+    chances_blanches = [chances(score) for score in evaluations]
+    ecarts = [chance - 50 for chance in chances_blanches]
+    avantage_moyen = sum(ecarts) / len(ecarts)
+    marge_moyenne = sum(abs(ecart) for ecart in ecarts) / len(ecarts)
+
+    if marge_moyenne < 6:
+        bilan_partie = "La partie est restée très serrée, les évaluations étant proches de l'équilibre."
+    elif abs(avantage_moyen) < 4:
+        bilan_partie = "La partie a été disputée, avec des occasions des deux côtés et sans domination durable."
+    else:
+        camp = "Blancs" if avantage_moyen > 0 else "Noirs"
+        joueur = blancs if avantage_moyen > 0 else noirs
+        intensite = "légèrement" if abs(avantage_moyen) < 9 else "globalement" if abs(avantage_moyen) < 20 else "largement"
+        bilan_partie = f"Les {camp} ({joueur}) ont {intensite} dominé la partie."
+
+    vainqueur = {"1-0": blancs, "0-1": noirs}.get(resultat)
+    if vainqueur:
+        camp_gagnant = "Blancs" if resultat == "1-0" else "Noirs"
+        camp_dominant = "Blancs" if avantage_moyen > 4 else "Noirs" if avantage_moyen < -4 else None
+        if camp_dominant and camp_dominant != camp_gagnant:
+            bilan_partie += f" Malgré l'ascendant moyen des {camp_dominant.lower()}, {vainqueur} a fini par gagner."
+        else:
+            bilan_partie += f" {vainqueur} remporte la partie."
+    elif resultat == "1/2-1/2":
+        bilan_partie += " La partie s'est terminée par la nulle."
+    else:
+        evaluation_finale = chances_blanches[-1]
+        if evaluation_finale >= 85:
+            bilan_partie += f" La position finale favorise nettement les Blancs ({blancs})."
+        elif evaluation_finale <= 15:
+            bilan_partie += f" La position finale favorise nettement les Noirs ({noirs})."
+        else:
+            bilan_partie += " La position finale reste équilibrée."
+
+    erreurs_blancs = bilan[chess.WHITE]["Erreurs"] + bilan[chess.WHITE]["Gaffes"]
+    erreurs_noirs = bilan[chess.BLACK]["Erreurs"] + bilan[chess.BLACK]["Gaffes"]
+    if erreurs_blancs or erreurs_noirs:
+        bilan_partie += (f" Erreurs et gaffes : {blancs}, {erreurs_blancs} ; "
+                         f"{noirs}, {erreurs_noirs}.")
+    else:
+        bilan_partie += " Aucune erreur majeure n'a été détectée selon les seuils retenus."
+    return bilan_partie
+
+
 def lire_pgn(texte):
     jeu = chess.pgn.read_game(io.StringIO(texte.strip()))
     if jeu is None or jeu.next() is None:
@@ -60,36 +116,45 @@ async def analyser(jeu):
         info = await moteur.analyse(b, chess.engine.Limit(time=TEMPS))
         return info["score"], info.get("pv", [])
 
-    bilan = {c: {"??": 0, "?": 0, "?!": 0} for c in (chess.WHITE, chess.BLACK)}
-    moments = []
+    bilan = {c: {nom: 0 for nom in TYPES_COUPS} for c in (chess.WHITE, chess.BLACK)}
     try:
         b = jeu.board()
         score, pv = await evaluer(b)
+        evaluations = [score]
         for noeud in jeu.mainline():
             blanc, coup = b.turn, noeud.move
-            num = f"{b.fullmove_number}{'.' if blanc else '...'}"
-            joue = b.san(coup)
-            mieux = b.san(pv[0]) if pv else None
             meilleur = bool(pv) and pv[0] == coup
+            materiel_avant = bilan_materiel(b)
             b.push(coup)
             apres, pv_apres = await evaluer(b)
             perte = chances(score) - chances(apres)
             perte = 0 if meilleur else max(0, perte if blanc else -perte)
             noeud.comments = [texte_eval(apres)]
-            for seuil, sym, nag in ((20, "??", 4), (10, "?", 2), (5, "?!", 6)):
-                if perte >= seuil:
-                    bilan[blanc][sym] += 1
-                    noeud.nags.add(nag)
-                    if mieux:
-                        noeud.comments.append(f"Il fallait jouer {mieux}.")
-                        moments.append((perte, b.ply(), f"**{num} {joue}{sym}** → {mieux} "
-                                        f"({texte_eval(score)} puis {texte_eval(apres)})"))
-                    break
+            variation_materielle = bilan_materiel(b) - materiel_avant
+            perte_materielle = -variation_materielle if blanc else variation_materielle
+            if meilleur and perte_materielle >= 1:
+                categorie = "Brillants"
+            elif meilleur:
+                categorie = "Meilleurs"
+            elif perte < 1:
+                categorie = "Excellents"
+            elif perte < 5:
+                categorie = "Bons"
+            elif perte < 10:
+                categorie = "Imprécisions"
+            elif perte < 20:
+                categorie = "Erreurs"
+            else:
+                categorie = "Gaffes"
+            bilan[blanc][categorie] += 1
+            nag = {"Imprécisions": 6, "Erreurs": 2, "Gaffes": 4}.get(categorie)
+            if nag:
+                noeud.nags.add(nag)
             score, pv = apres, pv_apres
+            evaluations.append(score)
     finally:
         await moteur.quit()
-    pires = sorted(sorted(moments, reverse=True)[:8], key=lambda m: m[1])
-    return bilan, [m[2] for m in pires]
+    return bilan, evaluations
 
 
 async def importer_lichess(pgn):
@@ -121,23 +186,33 @@ async def traiter(interaction, texte):
     try:
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with verrou:
-            bilan, pires = await analyser(jeu)
+            bilan, evaluations = await analyser(jeu)
         url = await importer_lichess(str(jeu))
         h = jeu.headers
+        blancs = h.get("White", "Blancs")
+        noirs = h.get("Black", "Noirs")
+        elo_blancs = h.get("WhiteElo")
+        elo_noirs = h.get("BlackElo")
+        nom_blancs = f"{blancs} ({elo_blancs})" if elo_blancs and elo_blancs.isdigit() else blancs
+        nom_noirs = f"{noirs} ({elo_noirs})" if elo_noirs and elo_noirs.isdigit() else noirs
         embed = discord.Embed(
-            title=f"{h.get('White', '?')} - {h.get('Black', '?')} ({h.get('Result', '*')})"[:256],
-            description="\n".join(pires) or "Aucune erreur notable détectée.")
+            title="♟️ Analyse de la partie",
+            description=(f"**Synthèse Stockfish :** "
+                         f"{commentaire_stockfish(evaluations, bilan, blancs, noirs, h.get('Result', '*'))}"))
         for couleur, nom in ((chess.WHITE, "Blancs"), (chess.BLACK, "Noirs")):
             s = bilan[couleur]
-            embed.add_field(name=nom, value=f"Gaffes : {s['??']}\nErreurs : {s['?']}\nImprécisions : {s['?!']}")
-        embed.set_footer(text=f"Stockfish, {TEMPS} s par position")
+            joueur = nom_blancs if couleur else nom_noirs
+            embed.add_field(name=f"{nom} — {joueur}",
+                            value="\n".join(f"{type_coup} : {s[type_coup]}" for type_coup in TYPES_COUPS),
+                            inline=True)
+        embed.set_footer(text=f"Synthèse automatique · Stockfish {TEMPS} s/position · brillant = meilleur coup avec sacrifice")
         fichier = discord.File(io.BytesIO(str(jeu).encode()), filename="analyse.pgn")
-        options = {}
-        if url:
-            options["view"] = discord.ui.View().add_item(
-                discord.ui.Button(label="Voir l'analyse", emoji="♟️", url=url))
-        else:
-            embed.description += "\n\n*Lien Lichess indisponible, voici le PGN annoté.*"
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(label="Voir l'analyse" if url else "Ouvrir Lichess",
+                                        emoji="♟️", url=url or "https://lichess.org/analysis"))
+        if not url:
+            embed.description += "\n\n*Import Lichess indisponible : colle le PGN joint dans l'analyse.*"
+        options = {"view": view}
         await interaction.followup.send(embed=embed, file=fichier, ephemeral=True, **options)
     except Exception as e:
         print("Erreur d'analyse :", repr(e))
